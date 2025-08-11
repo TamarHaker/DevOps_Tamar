@@ -31,6 +31,8 @@ resource "google_compute_region_instance_template" "template" {
     access_config {}
   }
 
+  tags = ["${var.name_prefix}-web-server"]
+
   metadata_startup_script = file("startup.sh")
 }
 
@@ -45,7 +47,12 @@ resource "google_compute_region_instance_group_manager" "mig" {
   region                  = var.region
   target_size             = 1
 
-  depends_on = [google_compute_region_instance_template.template]
+  auto_healing_policies {
+    health_check      = google_compute_region_health_check.health_check.self_link
+    initial_delay_sec = 300
+  }
+
+  depends_on = [google_compute_region_instance_template.template, google_compute_region_health_check.health_check]
 }
 
 resource "google_compute_region_autoscaler" "autoscaler" {
@@ -59,7 +66,7 @@ resource "google_compute_region_autoscaler" "autoscaler" {
 }
 
 resource "google_compute_region_health_check" "health_check" {
-  name                = "example-health-check"
+  name                = "${var.name_prefix}-health-check"
   check_interval_sec  = 10
   timeout_sec         = 5
   healthy_threshold   = 2
@@ -69,4 +76,32 @@ resource "google_compute_region_health_check" "health_check" {
     port = 80
     request_path = "/"
   }
+}
+
+# Firewall rule for HTTP traffic
+resource "google_compute_firewall" "allow_http" {
+  name    = "${var.name_prefix}-allow-http"
+  network = "default"
+
+  allow {
+    protocol = "tcp"
+    ports    = ["80"]
+  }
+
+  source_ranges = ["0.0.0.0/0"]
+  target_tags   = ["${var.name_prefix}-web-server"]
+}
+
+# Firewall rule for health check traffic
+resource "google_compute_firewall" "allow_health_check" {
+  name    = "${var.name_prefix}-allow-health-check"
+  network = "default"
+
+  allow {
+    protocol = "tcp"
+    ports    = ["80"]
+  }
+
+  source_ranges = ["130.211.0.0/22", "35.191.0.0/16"]  # Google health check IP ranges
+  target_tags   = ["${var.name_prefix}-web-server"]
 }
